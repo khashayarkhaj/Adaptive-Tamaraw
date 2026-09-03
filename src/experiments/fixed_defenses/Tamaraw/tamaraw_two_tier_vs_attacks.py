@@ -371,6 +371,10 @@ if __name__ == '__main__':
     
     parser.add_argument('-holmes_min_percentage', type = float,
                          help='minimum percentage of trace percentage we want holmes to have before prediciting', default = 0.2)
+    
+    parser.add_argument('-oracle_switch', type=str2bool, nargs='?', const=True, default=False,
+                         help='assume the defense knows the true anonymity set of each trace and switch at t=0. '
+                              'skips the ECDIRE safe times entirely', )
     logger = cm.init_logger(name = 'Performing Tamaraw')
     args = parser.parse_args()
 
@@ -444,11 +448,15 @@ if __name__ == '__main__':
     
     
     ### loading the safetimes for each cluster
-    perc_accs = [0.9] #precision thresholds for performing ecdire - 0 means we want the original params
+    if args.oracle_switch:
+        # 1.0 stands for a perfect prediction: every trace switches to its own cluster params at t=0
+        perc_accs = [1.0]
+    else:
+        perc_accs = [0.9] #precision thresholds for performing ecdire - 0 means we want the original params
     
     safe_times_per_acc = {} # perc_acc --> dictionary of safe times
     for perc_acc in perc_accs:
-        if perc_acc != 0:
+        if perc_acc != 0 and not args.oracle_switch:
             if args.l_tamaraw is not None:
                 load_path_safe_times = os.path.join(cm.BASE_DIR,  'results',  'clustering', 'two-tier', f'{cm.data_set_folder}',
                                    f'{algorithm_tier1}_{algorithm_tier2}', f'{algorithm_tier1}-{args.max_clusters}',f'k = {args.k}',  f'fixed_L_{args.l_tamaraw}', 'holmes_kfp_ECDIRE', f'perc_acc_{perc_acc}')
@@ -567,21 +575,25 @@ if __name__ == '__main__':
                 
                 
                 switch_percentages_in_this_class = []
-                switch_time_in_this_class = safe_times_per_acc[perc_acc][class_label]['threshold_timestep']
-                
-                for trace_indice in tqdm(class_indices, desc=f'finding the switch percentages of traces in cluster {class_label}'):
-                    times_of_this_trace = original_dataset_cell.times[trace_indice]
-                    final_time = times_of_this_trace[-1]
-                    idx = np.argmax(times_of_this_trace > switch_time_in_this_class)           # first True → index
-                    idx = len(times_of_this_trace) if (times_of_this_trace[idx] <= switch_time_in_this_class) else idx
-
-                    final_time = times_of_this_trace[-1]
-
+                if args.oracle_switch:
+                    # the cluster of each trace is assumed to be known, so the switch happens on the first packet
+                    switch_percentages_in_this_class = [0] * len(class_indices)
+                else:
+                    switch_time_in_this_class = safe_times_per_acc[perc_acc][class_label]['threshold_timestep']
                     
-                    # check this later on
-                    chosen_percentage = min(idx/len(times_of_this_trace), 1)
-                    switch_percentages_in_this_class.append(chosen_percentage)
-                    # breakpoint()
+                    for trace_indice in tqdm(class_indices, desc=f'finding the switch percentages of traces in cluster {class_label}'):
+                        times_of_this_trace = original_dataset_cell.times[trace_indice]
+                        final_time = times_of_this_trace[-1]
+                        idx = np.argmax(times_of_this_trace > switch_time_in_this_class)           # first True → index
+                        idx = len(times_of_this_trace) if (times_of_this_trace[idx] <= switch_time_in_this_class) else idx
+
+                        final_time = times_of_this_trace[-1]
+
+                        
+                        # check this later on
+                        chosen_percentage = min(idx/len(times_of_this_trace), 1)
+                        switch_percentages_in_this_class.append(chosen_percentage)
+                        # breakpoint()
                 
                 
                 
@@ -683,6 +695,9 @@ if __name__ == '__main__':
                         dt_dict[label] = []
                     dt_dict[label].append([defended_dts[trace_idx].tolist()])
                 save_path_dt = os.path.join(cm.BASE_DIR,  'laserbeak',  'adaptive_tamaraw')
+                if args.oracle_switch:
+                    # keep oracle traces separate from the ECDIRE ones, since the file names are identical
+                    save_path_dt = os.path.join(save_path_dt, 'oracle_switch')
                 save_file(dir_path = save_path_dt, file_name = f'adaptive_tamaraw-mon_{config_counter}.pkl', content = dt_dict)
                 continue
                 # save the dt files
@@ -743,6 +758,10 @@ if __name__ == '__main__':
 
                 save_dir = os.path.join(cm.BASE_DIR,  'results',  'clustering', 'two-tier', f'{cm.data_set_folder}',
                                                     f'{algorithm_tier1}_{algorithm_tier2}', f'{algorithm_tier1}-{args.max_clusters}', f'k = {args.k}', 'two_tier_tamaraw_utility_holmes_kfp', f'global_cfg_{config_counter}')
+                
+                if args.oracle_switch:
+                    # keep oracle results separate from the ECDIRE ones, since the file names are identical
+                    save_dir = os.path.join(save_dir, 'oracle_switch')
                 
 
                 

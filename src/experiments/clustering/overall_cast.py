@@ -91,7 +91,8 @@ if __name__ == '__main__':
         biggest_cluster_sizes = []
         
 
-        if args.preload:
+        if args.preload and args.max_clusters != 1:
+            # with a single cluster per website there is nothing to cluster, so the distance matrix is not needed
             load_dir = os.path.join(cm.BASE_DIR, 'data', cm.data_set_folder, 'distance_matrices', 'euc')
             if args.use_tamaraw:
                 load_dir = os.path.join(cm.BASE_DIR, 'data', cm.data_set_folder, 'distance_matrices', 'tamaraw_L')
@@ -127,7 +128,7 @@ if __name__ == '__main__':
                                         maximum_number_of_clusters= max_num_of_clusters)
             else:
                 # we consider a case that we don't have intra patterns and just do website level clustering. we will store all traces in a single cluster for compatibility with later steps
-                clusters = [[i for i in range(distance_matrix.shape[0])]]
+                clusters = [[i for i in range(len(tams))]]
             
 
             # computing the overal bandwidth overhead

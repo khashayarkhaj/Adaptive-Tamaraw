@@ -1,5 +1,7 @@
 data/
 src/models/weights/
+# Editor local history snapshots
+.history/
 # Python cache files
 __pycache__/
 *.py[cod]

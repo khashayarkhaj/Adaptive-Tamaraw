@@ -40,7 +40,9 @@ python3 -m utils.trace_dataset
 
 ### Running Adaptive Tamaraw
 
-Below is a complete workflow for running Adaptive Tamaraw with parameters `k=7` and `L=100` on the `Tik_Tok` dataset:
+Below is a complete workflow for running Adaptive Tamaraw with parameters `k=7` and `L=100` on the `Tik_Tok` dataset.
+
+If you would rather avoid the intra-website clustering and early classification stages, see [Simplified Variant: Known Website, No Early Classification](#simplified-variant-known-website-no-early-classification) below, which covers the same defense with a simplified pipeline.
 
 #### Step 1: Build Trace Dictionaries
 
@@ -177,6 +179,48 @@ python3 -m experiments.fixed_defenses.Tamaraw.tamaraw_two_tier_vs_attacks \
 
 **Note:** For LASERBEAK evaluation, use the [official LASERBEAK implementation](https://github.com/notem/Laserbeak-WF-Classifier). The above command will save traces in the appropriate format for LASERBEAK training.
 
+### Simplified Variant: Known Website, No Early Classification
+
+After getting feedback from a number of researchers, we decided to also provide a simplified variant that does not require early classification. In this scenario there are no intra-website clusters, so the defense operates at the website level. We further assume that the defense knows which website is being visited, which is a common assumption in many defenses. Under these two assumptions there is nothing left to predict at request time, so early classification is not needed and switching can occur right at the beginning of the trace.
+
+This variant is enabled with two flags: `-max_clusters 1` (one pattern per website) and `-oracle_switch True` (skip the predictions, switch at t=0). Steps 1-3 are unchanged, Steps 7-10 are skipped entirely, and the remaining steps become:
+
+```bash
+# Step 4: one cluster per website (no distance matrices needed in this mode)
+python3 -m experiments.clustering.overall_cast \
+    -conf Tik_Tok -website -1 -preload True -save_clusters True \
+    -max_clusters 1 -save True
+
+# Step 5: anonymity set generation and per-cluster Tamaraw optimization
+python3 -m experiments.clustering.two_tier_clustering \
+    -alg1 cast -alg2 palette_tamaraw -conf Tik_Tok -k 7 -max_clusters 1 \
+    -preload_clusters True -save True -save_clusters True -l_tamaraw 100
+
+python3 -m experiments.fixed_defenses.Tamaraw.optimize_tamaraw_clusters \
+    -n_cores 1 -k 7 -alg2 palette_tamaraw -preload_ohs True \
+    -conf Tik_Tok -max_clusters 1 -l_tamaraw 100
+
+# Step 6: switching table
+python3 -m experiments.fixed_defenses.Tamaraw.create_switching_table \
+    -k 7 -alg2 palette_tamaraw -l_tamaraw 100 -top_configs 50 \
+    -conf Tik_Tok -max_clusters 1
+
+# Step 11: apply the defense, switching at t=0
+python3 -m experiments.fixed_defenses.Tamaraw.tamaraw_two_tier_holmes_kfp_ecdire_switch \
+    -conf Tik_Tok -n_cores 1 -k 7 -alg2 palette_tamaraw -l_tamaraw 100 \
+    -top_configs 50 -start_config 0 -end_config 32 \
+    -max_clusters 1 -oracle_switch True
+
+# Step 12: evaluate against attacks
+python3 -m experiments.fixed_defenses.Tamaraw.tamaraw_two_tier_vs_attacks \
+    -n_cores 1 -k 7 -l_tamaraw 100 -start_config 0 \
+    -alg2 palette_tamaraw -train_config TT -attack_type Tik_Tok \
+    -max_clusters 1 -oracle_switch True
+```
+
+Results are written to an `oracle_switch` subdirectory so they never overwrite the results of the full workflow. Step 11 reports two entries per configuration: `0` for the global-only baseline with no switching, and `1.0` for oracle switching.
+This variant is intended as a cheaper baseline, not as a replacement for the full defense.
+
 ## Key Parameters
 
 - **k**: Anonymity set size (controls privacy-efficiency tradeoff)
@@ -193,6 +237,15 @@ python3 -m experiments.fixed_defenses.Tamaraw.tamaraw_two_tier_vs_attacks \
   - Range: 0.5 to 1.0
   - Controls when to switch from global to local parameters
   - Default: 0.9
+
+- **max_clusters**: Maximum number of intra-website patterns per website
+  - `1` disables intra-website clustering, giving one pattern per website
+  - Default: 5
+
+- **oracle_switch**: Assume the anonymity set of the trace is known and switch at t=0
+  - Skips the Holmes, k-FP and ECDIRE stages (Steps 7-10)
+  - Intended for use with `-max_clusters 1`; see the simplified variant above
+  - Default: False
 
 ## Results Summary
 

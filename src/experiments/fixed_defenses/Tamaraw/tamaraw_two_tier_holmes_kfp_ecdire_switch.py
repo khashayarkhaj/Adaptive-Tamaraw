@@ -333,6 +333,10 @@ if __name__ == '__main__':
     parser.add_argument('-holmes_min_percentage', type = float,
                          help='minimum percentage of trace percentage we want holmes to have before prediciting', default = 0.2)
     
+    parser.add_argument('-oracle_switch', type=str2bool, nargs='?', const=True, default=False,
+                         help='assume the defense knows the true anonymity set of each trace and switch at t=0. '
+                              'skips the holmes/kfp/ECDIRE predictions entirely', )
+    
     
     logger = cm.init_logger(name = 'Performing Tamaraw')
     args = parser.parse_args()
@@ -377,7 +381,16 @@ top_global_configs = get_top_k_configs(pareto_configs=pareto_configs, k=args.top
 load_path__test_indices = os.path.join(cm.BASE_DIR, 'data', 'holmes', cm.data_set_folder)
 test_indices_file_name = 'test_indices.npy'
 labels_to_websites_dict = {}
-desired_trace_indices = load_file(dir_path=load_path__test_indices, file_name=test_indices_file_name).tolist()
+if args.oracle_switch:
+    # oracle switching needs no holmes artifacts, so the test indices might not exist.
+    # if they do exist we still use them, so that the reported overheads stay comparable to the ECDIRE runs
+    try:
+        desired_trace_indices = load_file(dir_path=load_path__test_indices, file_name=test_indices_file_name).tolist()
+    except Exception:
+        desired_trace_indices = None  # resolved to every trace once the clusters are loaded in SECTION 4
+        logger.info('test_indices.npy not found, oracle switching will be evaluated on every trace')
+else:
+    desired_trace_indices = load_file(dir_path=load_path__test_indices, file_name=test_indices_file_name).tolist()
 
 # Construct the base path for loading cluster predictions
 initial_save_path = os.path.join(cm.BASE_DIR, 'data', cm.data_set_folder, 'clustering', 'two-tier', f'{algorithm_tier1}-{algorithm_tier2}',
@@ -394,22 +407,31 @@ else:
 # Load the predictions for which cluster each trace belongs to at different time steps
 minimum_holmes_percentage = int(args.holmes_min_percentage * 100)
 test_predictions_filename = f'test_predictions_holmes_min_{minimum_holmes_percentage}.json'
-predicted_second_tier_cluster = load_file(dir_path=load_path_predictions, file_name=test_predictions_filename)
-predicted_second_tier_cluster = convert_numeric_keys(predicted_second_tier_cluster)
+if args.oracle_switch:
+    # the true anonymity set is used instead of the holmes + kfp predictions
+    predicted_second_tier_cluster = None
+else:
+    predicted_second_tier_cluster = load_file(dir_path=load_path_predictions, file_name=test_predictions_filename)
+    predicted_second_tier_cluster = convert_numeric_keys(predicted_second_tier_cluster)
 
 # ------------------------------------------------------------------------------
 # SECTION 3: SAFE TIMES LOADING FOR DIFFERENT PRECISION THRESHOLDS
 # ------------------------------------------------------------------------------
 
 # Define precision thresholds for ECDIRE switching (0 = baseline with no switching)
-perc_accs = [0, 0.5, 0.6, 0.7, 0.8, 0.9]
+if args.oracle_switch:
+    # 1.0 stands for a perfect prediction: the baseline (0) is kept so that a single run
+    # reports both the global-only overheads and the oracle switching overheads
+    perc_accs = [0, 1.0]
+else:
+    perc_accs = [0, 0.5, 0.6, 0.7, 0.8, 0.9]
 
 
 # Load safe times for each precision threshold
 # Safe times indicate when it's safe to switch to cluster-specific parameters
 safe_times_per_acc = {}
 for perc_acc in perc_accs:
-    if perc_acc != 0:
+    if perc_acc != 0 and not args.oracle_switch:
         # Construct path for safe times based on experiment configuration
         initial_save_path = os.path.join(cm.BASE_DIR, 'results', 'clustering', 'two-tier', f'{cm.data_set_folder}',
                                          f'{algorithm_tier1}_{algorithm_tier2}', f'{algorithm_tier1}-{args.max_clusters}', f'k = {args.k}')
@@ -467,6 +489,10 @@ overall_mapping = loading_results['overall_mapping']
 ordered_original_traces = loading_results['ordered_original_traces']
 website_ft_to_st = loading_results['reverse_mapping']
 ordered_tier1_labels = loading_results['ordered_tier1_labels']
+
+if desired_trace_indices is None:
+    # oracle switching without a saved test split: evaluate every clustered trace
+    desired_trace_indices = [idx for idx, label in enumerate(ordered_labels) if label is not None]
 
 # Calculate number of unique classes
 unique_classes = set([label for label in ordered_labels if label is not None])
@@ -548,7 +574,7 @@ for config_index, top_global_config in top_global_configs.iterrows():
         logger.info(f'performing switching for perc_acc = {perc_acc}')
         
         # Load safe times and organize by timestep for ECDIRE switching
-        if perc_acc != 0:
+        if perc_acc != 0 and not args.oracle_switch:
             safe_times = safe_times_per_acc[perc_acc]
             preditiction_time_steps = organize_clusters_by_timestep(safe_times=safe_times, args_repetition=args.repetition)
             # preditiction_time_steps: Maps each time_step to a list of clusters that can be safely predicted
@@ -561,7 +587,11 @@ for config_index, top_global_config in top_global_configs.iterrows():
         trace_predicted_percentage = {}  # Maps trace_idx to percentage of trace used for switching
         
         for original_idx, trace_idx in enumerate(tqdm(desired_trace_indices, desc='finding the predictioned cluster and switch percentage for the instances')):
-            if perc_acc != 0:
+            if args.oracle_switch and perc_acc != 0:
+                # the defense is assumed to know the anonymity set of the trace, so it switches right away
+                trace_predicted_cluster[trace_idx] = ordered_labels[trace_idx]
+                trace_predicted_percentage[trace_idx] = 0
+            elif perc_acc != 0:
                 # Find the earliest prediction time where the predicted cluster is safe
                 prediction_times = sorted(preditiction_time_steps.keys())
                 predicted_cluster = -1
@@ -758,6 +788,10 @@ for config_index, top_global_config in top_global_configs.iterrows():
     # Add subdirectory for corrected results
     save_dir = os.path.join(save_dir, 'after_correct_fixing')
     
+    if args.oracle_switch:
+        # keep oracle results separate from the ECDIRE ones, since the file names are identical
+        save_dir = os.path.join(save_dir, 'oracle_switch')
+    
     # Log configuration details
     logger.info(f'k was {args.k}')
     logger.info(f'target time overhead was {target_time_oh}')
@@ -795,6 +829,9 @@ else:
 
 # Add subdirectory for corrected results
 save_dir_overheads = os.path.join(save_dir_overheads, 'after_correct_fixing')
+
+if args.oracle_switch:
+    save_dir_overheads = os.path.join(save_dir_overheads, 'oracle_switch')
 
 # Generate overhead comparison plot
 filename_overhead_plot = f'overheads_holmes_min_{minimum_holmes_percentage}.png'
