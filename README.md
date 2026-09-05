@@ -277,4 +277,4 @@ For questions or issues, please open an issue on GitHub or contact:
 
 ## Acknowledgments
 
-We thank the authors of the Sirinam et al. and AWF datasets, as well as the developers of the Holmes and LASERBEAK frameworks, for making their work publicly available.
+We thank the authors of the Sirinam et al. and AWF datasets, as well as the developers of the Palette, Holmes, RF, and LASERBEAK frameworks, for making their work publicly available.
